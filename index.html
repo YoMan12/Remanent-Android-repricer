@@ -138,7 +138,7 @@ body.mode-p{--accent:#2b7bb9;--accent-fg:#fff}
 </div>
 
 <div id="manual">
-  <input id="manualCode" inputmode="numeric" placeholder="EAN-13 ręcznie (13 cyfr)" maxlength="13" autocomplete="off">
+  <input id="manualCode" inputmode="numeric" placeholder="EAN-13 lub UPC-A ręcznie (13 lub 12 cyfr)" maxlength="13" autocomplete="off">
   <button id="btnManual">OK</button>
 </div>
 
@@ -336,7 +336,7 @@ if(opts.camOff === undefined) opts.camOff = true;   // nowa opcja — domyślnie
 let current = null;
 
 // Bump przy każdej zmianie: gałąź test → Yo-RR.MM.DD-bN, scalenie z main → Yo-RR.MM.DD
-const APP_VERSION = 'Yo-26.10.30';
+const APP_VERSION = 'Yo-26.12.29 (UPC-A)';
 
 const $ = id => document.getElementById(id);
 $('ver').textContent = APP_VERSION;
@@ -422,8 +422,9 @@ async function startCameraInner(last = true){
   const F = Html5QrcodeSupportedFormats;
   scanner = new Html5Qrcode('reader', {
     verbose:false,
-    // Code 128: naklejki dostawców z numerem EAN zakodowanym w Code 128 — przyjmujemy tylko poprawny EAN-13 (onScan)
-    formatsToSupport:[F.EAN_13, F.CODE_128],
+    // Code 128: naklejki dostawców z numerem EAN zakodowanym w Code 128 — przyjmujemy tylko poprawny EAN-13 (onScan);
+    // UPC-A / 12 cyfr z poprawną cyfrą kontrolną = EAN-13 z zerem z przodu (np. 744581223440 -> 0744581223440)
+    formatsToSupport:[F.EAN_13, F.UPC_A, F.CODE_128],
     experimentalFeatures:{useBarCodeDetectorIfSupported:true}
   });
   const cam = opts.camId ? {deviceId:{exact:opts.camId}} : {facingMode:'environment'};
@@ -532,6 +533,8 @@ function stopCam(){
 function resumeCam(){ if(scanner && scanning){ try{ scanner.resume(); }catch{} } }
 
 /* EAN-13: 13 cyfr + poprawna cyfra kontrolna */
+/* UPC-A (12 cyfr) z poprawną cyfrą kontrolną -> EAN-13 z zerem z przodu; inne kody bez zmian */
+function upcNaEan(c){ return /^\d{12}$/.test(c) && isEan13('0' + c) ? '0' + c : c; }
 function isEan13(c){
   if(!/^\d{13}$/.test(c)) return false;
   let sum = 0;
@@ -543,9 +546,11 @@ function isEan13(c){
 let candidate = '', candHits = 0, candAt = 0, badAt = 0;
 function onScan(text, res){
   if(current) return;
-  const code = String(text).replace(/\s/g,'');
+  const code = upcNaEan(String(text).replace(/\s/g,''));
   const now = Date.now();
   if(!isEan13(code)){
+    // 12 cyfr, ale zła cyfra kontrolna (np. nieczytelny odczyt) - podpowiedź zamiast ciszy; inne kody 128 nadal po cichu
+    if(/^\d{12}$/.test(code)){ if(now - badAt > 2000){ badAt = now; $('scanHint').textContent = 'Kod 12-cyfrowy ma błędną cyfrę kontrolną — przytrzymaj telefon nieruchomo'; } return; }
     // Inne kody 128 na opakowaniu (numery seryjne itp.) pomijamy po cichu, żeby nie przerywały odczytu EAN obok
     if(/128/.test(res?.result?.format?.formatName || '')) return;
     candidate = ''; candHits = 0;
@@ -941,9 +946,9 @@ $('btnCancel').onclick = closeEntry;
 $('qty').addEventListener('keydown', e => { if(e.key === 'Enter') commit(); });
 $('qty').addEventListener('input', () => stopListen());
 $('btnManual').onclick = () => {
-  const c = $('manualCode').value.replace(/\s/g,'');
+  const c = upcNaEan($('manualCode').value.replace(/\s/g,''));
   if(!c) return;
-  if(!isEan13(c)){ toast(/^\d{13}$/.test(c) ? 'Błędna cyfra kontrolna — sprawdź kod' : 'Kod EAN-13 ma mieć 13 cyfr'); return; }
+  if(!isEan13(c)){ toast(/^\d{12,13}$/.test(c) ? 'Błędna cyfra kontrolna — sprawdź kod' : 'Kod ma mieć 13 cyfr (EAN-13) albo 12 (UPC-A)'); return; }
   $('manualCode').value=''; openEntry(c);
 };
 $('manualCode').addEventListener('keydown', e => { if(e.key === 'Enter') $('btnManual').click(); });
